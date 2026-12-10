@@ -1,0 +1,17 @@
+{
+  "name": "lost-and-found-detective",
+  "version": "1.0.0",
+  "private": true,
+  "description": "THE LOST & FOUND DETECTIVE - AI-powered Lost and Found platform built with React, TypeScript, Firebase, and Gemini AI",
+  "scripts": {
+    "install:all": "npm --prefix frontend install && npm --prefix functions install",
+    "dev": "npm --prefix frontend run dev",
+    "build": "npm --prefix functions run build && npm --prefix frontend run build",
+    "typecheck": "npm --prefix functions run typecheck && npm --prefix frontend run typecheck",
+    "lint": "npm --prefix functions run lint && npm --prefix frontend run lint",
+    "test": "npm --prefix functions test && npm --prefix frontend test",
+    "test:backend": "npm --prefix functions test",
+    "test:frontend": "npm --prefix frontend test",
+    "audit:secrets": "node scripts/check-bundle-secrets.mjs"
+  }
+}

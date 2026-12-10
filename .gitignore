@@ -1,0 +1,42 @@
+# Dependencies
+node_modules/
+frontend/node_modules/
+functions/node_modules/
+
+# Build outputs
+dist/
+frontend/dist/
+functions/lib/
+*.tsbuildinfo
+
+# Environment & secrets (NEVER commit)
+.env
+.env.*
+!.env.example
+frontend/.env
+frontend/.env.*
+!frontend/.env.example
+functions/.env
+functions/.env.*
+!functions/.env.example
+functions/.secret.local
+*.pem
+*.key
+serviceAccountKey*.json
+*firebase-adminsdk*.json
+
+# Firebase & logs
+.firebase/
+firebase-debug.log
+firestore-debug.log
+ui-debug.log
+pubsub-debug.log
+.firebaserc
+!.firebaserc.example
+
+# IDE & OS
+.DS_Store
+Thumbs.db
+coverage/
+frontend/coverage/
+functions/coverage/

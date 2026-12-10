@@ -1,0 +1,197 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        request.auth.token.role == 'admin' ||
+        (
+          exists(/databases/$(database)/documents/USERS/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/USERS/$(request.auth.uid)).data.role == 'admin'
+        )
+      );
+    }
+
+    function isValidCategory(category) {
+      return category in [
+        'ID Card',
+        'Electronics',
+        'Wallet & Keys',
+        'Books & Notes',
+        'Bags & Accessories',
+        'Clothing',
+        'Other'
+      ];
+    }
+
+    function validItemPayload(data) {
+      return data.itemName is string && data.itemName.size() >= 2 && data.itemName.size() <= 120
+        && data.description is string && data.description.size() >= 10 && data.description.size() <= 1500
+        && isValidCategory(data.category)
+        && data.color is string && data.color.size() >= 2 && data.color.size() <= 40
+        && (!('brand' in data) || data.brand == null || (data.brand is string && data.brand.size() <= 80))
+        && data.location is string && data.location.size() >= 2 && data.location.size() <= 120
+        && data.timestamp is timestamp
+        && data.createdAt is timestamp
+        && (data.imageUrl == null || (data.imageUrl is string && data.imageUrl.size() <= 1000))
+        && (
+          data.imagePath == null ||
+          (data.imagePath is string && data.imagePath.matches('^items/' + request.auth.uid + '/.*'))
+        );
+    }
+
+    match /USERS/{userId} {
+      allow read: if isOwner(userId) || isAdmin();
+
+      allow create: if isOwner(userId)
+        && request.resource.data.keys().hasOnly(['userId', 'name', 'email', 'role', 'disabled', 'createdAt'])
+        && request.resource.data.userId == userId
+        && request.resource.data.role == 'student'
+        && (!('disabled' in request.resource.data) || request.resource.data.disabled == false)
+        && request.resource.data.name is string
+        && request.resource.data.name.size() >= 2
+        && request.resource.data.name.size() <= 100
+        && request.resource.data.email is string
+        && request.resource.data.email.size() <= 254
+        && request.resource.data.createdAt is timestamp;
+
+      allow update: if (
+        isOwner(userId)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name'])
+        && request.resource.data.name is string
+        && request.resource.data.name.size() >= 2
+        && request.resource.data.name.size() <= 100
+      ) || (
+        isAdmin()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role', 'disabled', 'name'])
+        && request.resource.data.role in ['student', 'admin']
+      );
+
+      allow delete: if false;
+    }
+
+    match /ITEMS/{itemId} {
+      allow read: if isSignedIn();
+
+      allow create: if isSignedIn()
+        && request.resource.data.keys().hasOnly([
+          'itemId', 'reportType', 'itemName', 'description', 'brand', 'imageUrl', 'imagePath',
+          'category', 'color', 'location', 'timestamp', 'userId', 'status', 'aiStatus',
+          'moderationFlag', 'moderationNote', 'createdAt', 'updatedAt'
+        ])
+        && request.resource.data.itemId == itemId
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.reportType in ['lost', 'found']
+        && request.resource.data.status == 'open'
+        && request.resource.data.aiStatus == 'pending'
+        && (!('moderationFlag' in request.resource.data) || request.resource.data.moderationFlag == 'none')
+        && validItemPayload(request.resource.data);
+
+      allow update: if isAdmin() || (
+        isOwner(resource.data.userId)
+        && resource.data.status in ['open', 'under_review', 'closed']
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'itemName', 'description', 'brand', 'category', 'color', 'location', 'timestamp', 'status', 'updatedAt'
+        ])
+        && request.resource.data.status in ['open', 'closed']
+        && validItemPayload(request.resource.data)
+      );
+
+      allow delete: if isAdmin() || (
+        isOwner(resource.data.userId) && resource.data.status in ['open', 'closed']
+      );
+    }
+
+    match /ITEM_SECRETS/{itemId} {
+      allow read: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+
+      allow create: if isSignedIn()
+        && request.resource.data.keys().hasOnly(['itemId', 'userId', 'confidentialDetails', 'createdAt'])
+        && request.resource.data.itemId == itemId
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.confidentialDetails is string
+        && request.resource.data.confidentialDetails.size() <= 1000
+        && request.resource.data.createdAt is timestamp;
+
+      allow update: if isOwner(resource.data.userId)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['confidentialDetails'])
+        && request.resource.data.confidentialDetails is string
+        && request.resource.data.confidentialDetails.size() <= 1000;
+
+      allow delete: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+    }
+
+    match /MATCHES/{matchId} {
+      allow read: if isAdmin() || (
+        isSignedIn() && (
+          resource.data.lostUserId == request.auth.uid ||
+          resource.data.foundUserId == request.auth.uid
+        )
+      );
+      allow create, update: if isAdmin();
+      allow delete: if false;
+    }
+
+    match /MATCH_SECRETS/{matchId} {
+      allow read, write: if isAdmin();
+    }
+
+    // Allows claimants to submit confidential answers safely in Spark-only mode without Cloud Functions,
+    // while keeping answers unreadable to other students and preventing matchScore/status tampering.
+    match /VERIFICATION_SUBMISSIONS/{matchId} {
+      allow read: if isAdmin() || (isSignedIn() && resource.data.claimantUserId == request.auth.uid);
+      allow create: if isSignedIn()
+        && request.resource.data.claimantUserId == request.auth.uid
+        && request.resource.data.matchId == matchId
+        && exists(/databases/$(database)/documents/MATCHES/$(matchId))
+        && get(/databases/$(database)/documents/MATCHES/$(matchId)).data.lostUserId == request.auth.uid
+        && request.resource.data.answers is list
+        && request.resource.data.answers.size() >= 1
+        && request.resource.data.answers.size() <= 5
+        && request.resource.data.createdAt is timestamp;
+      allow update, delete: if isAdmin();
+    }
+
+    match /RECOVERY/{recoveryId} {
+      allow read: if isAdmin() || (
+        isSignedIn() && (
+          resource.data.lostUserId == request.auth.uid ||
+          resource.data.foundUserId == request.auth.uid
+        )
+      );
+      allow create, update: if isAdmin();
+      allow delete: if false;
+    }
+
+    match /NOTIFICATIONS/{notificationId} {
+      allow read: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow update: if isAdmin() || (
+        isSignedIn()
+        && resource.data.userId == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read'])
+        && request.resource.data.read is bool
+      );
+      allow create: if isAdmin();
+      allow delete: if false;
+    }
+
+    match /ACTIVITY_LOGS/{logId} {
+      allow read: if isAdmin();
+      allow create: if isAdmin();
+      allow update, delete: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
